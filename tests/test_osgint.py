@@ -1,6 +1,8 @@
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -147,6 +149,18 @@ class OsgintTests(unittest.TestCase):
             self.assertEqual(json.loads(output_path.read_text()), {})
             self.assertEqual(full_scan.call_count, 2)
 
+    def test_batch_json_stdout_matches_saved_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            input_path = Path(directory) / "usernames.txt"
+            output_path = Path(directory) / "result.json"
+            input_path.write_text("octocat\n", encoding="utf-8")
+
+            with patch("osgint.requests.get", return_value=Mock(status_code=404)):
+                with redirect_stdout(io.StringIO()) as stdout:
+                    osgint.findInfoFromFile(input_path, output_path, json_mode=True)
+
+            self.assertEqual(json.loads(stdout.getvalue()), json.loads(output_path.read_text()))
+
     def test_cli_inputs_are_mutually_exclusive(self):
         with self.assertRaises(SystemExit) as error, patch("sys.stderr"):
             osgint.parse_args(["--username", "octocat", "--input", "users.txt"])
@@ -164,6 +178,24 @@ class OsgintTests(unittest.TestCase):
         self.assertEqual(osgint.jsonOutput["email"], [])
         find_email.assert_called_once_with("octocat")
         find_keys.assert_called_once_with("octocat", False)
+
+    @patch("osgint.findPublicKeysFromUsername")
+    @patch("osgint.findEmailFromUsername")
+    @patch("osgint.requests.get")
+    def test_cli_prints_unicode_profile_to_ascii_stdout(self, get, find_email, find_keys):
+        bio = "GitHub’s 🐙"
+        get.return_value = Mock(status_code=200, json=lambda: {"bio": bio})
+
+        with io.TextIOWrapper(io.BytesIO(), encoding="ascii") as stdout:
+            with redirect_stdout(stdout):
+                osgint.main(["-u", "octocat"])
+            stdout.flush()
+            expected_bio = bio.encode("ascii", errors="backslashreplace")
+            self.assertIn(expected_bio, stdout.buffer.getvalue())
+
+        with redirect_stdout(io.StringIO()) as stdout:
+            osgint.main(["-u", "octocat", "--json"])
+        self.assertEqual(json.loads(stdout.getvalue())["bio"], bio)
 
 
 if __name__ == "__main__":

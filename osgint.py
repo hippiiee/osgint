@@ -7,6 +7,7 @@ import argparse
 import base64
 import binascii
 import hashlib
+import io
 import json
 import re
 import sys
@@ -230,7 +231,7 @@ def clearScanState():
     jsonOutput.clear()
 
 
-def findInfoFromFile(input_path, output_path="output.json"):
+def findInfoFromFile(input_path, output_path="output.json", *, json_mode=False):
     fileJsonOutput.clear()
     with open(input_path, "r", encoding="utf-8") as file:
         for username in file:
@@ -247,7 +248,8 @@ def findInfoFromFile(input_path, output_path="output.json"):
         json.dump(fileJsonOutput, output, sort_keys=True, indent=4)
         output.write("\n")
     print(json.dumps(fileJsonOutput, sort_keys=True, indent=4))
-    print(f"[*] Saved results to {output_path}")
+    if not json_mode:
+        print(f"[*] Saved results to {output_path}")
 
 
 def parse_args(argv=None):
@@ -308,7 +310,7 @@ def validateInput(args):
             else:
                 print(jsonOutput["error"])
     elif args.input:
-        findInfoFromFile(args.input)
+        findInfoFromFile(args.input, json_mode=args.json)
     elif args.email:
         findUsernameFromEmail(args.email)
         if args.json:
@@ -321,7 +323,14 @@ def validateInput(args):
         sys.exit(1)
 
 
-if __name__ == "__main__":
-    print(banner)
-    args = parse_args()
+def main(argv=None):
+    args = parse_args(argv)
+    if not args.json:
+        if isinstance(sys.stdout, io.TextIOWrapper):
+            sys.stdout.reconfigure(errors="backslashreplace")
+        print(banner)
     validateInput(args)
+
+
+if __name__ == "__main__":
+    main()

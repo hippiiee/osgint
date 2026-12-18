@@ -6,6 +6,7 @@
 import argparse
 import base64
 import binascii
+import hashlib
 import json
 import re
 import sys
@@ -89,6 +90,57 @@ def findEmailFromUsername(username):
         findEmailFromContributor(username, repo, username)
 
 
+def primary_key_id(data):
+    """Read the leading public-key packet and compute its ID (RFC 9580 §5.5.4)."""
+    if len(data) < 2:
+        return None
+    tag, size = data[:2]
+    offset = 2
+    if tag == 0xC6:  # OpenPGP packet format, tag 6
+        if size == 255:
+            size = int.from_bytes(data[2:6], "big")
+            offset = 6
+        elif size >= 224:
+            return None  # Partial lengths are not valid for key packets.
+        elif size >= 192:
+            if len(data) < 3:
+                return None
+            size = (size - 192) * 256 + data[2] + 192
+            offset = 3
+    elif tag in (0x98, 0x99, 0x9A):  # Legacy format, tag 6
+        offset = 1 + (1 << (tag & 3))
+        size = int.from_bytes(data[1:offset], "big")
+    else:
+        return None
+
+    packet = data[offset:offset + size]
+    if len(packet) != size or size <= 6:
+        return None
+    if packet[0] == 4 and size <= 65535:
+        framed = b"\x99" + size.to_bytes(2, "big") + packet
+        return hashlib.sha1(framed, usedforsecurity=False).hexdigest()[-16:]
+    if packet[0] == 6 and size > 10 and int.from_bytes(packet[6:10], "big") == size - 10:
+        framed = b"\x9b" + size.to_bytes(4, "big") + packet
+        return hashlib.sha256(framed).hexdigest()[:16]
+    return None
+
+
+def decode_public_key(armor):
+    _, begin, rest = armor.partition("-----BEGIN PGP PUBLIC KEY BLOCK-----")
+    body, end, _ = rest.partition("-----END PGP PUBLIC KEY BLOCK-----")
+    if not begin or not end:
+        return b""
+    lines = body.strip().splitlines()
+    if lines and lines[-1].startswith("="):  # Optional ASCII armor checksum
+        lines.pop()
+    while lines and ":" in lines[0]:
+        lines.pop(0)
+    try:
+        return base64.b64decode("".join(lines), validate=True)
+    except (binascii.Error, ValueError):
+        return b""
+
+
 def findPublicKeysFromUsername(username, batch=False):
     result = fileJsonOutput[username] if batch else jsonOutput
     gpg_response = requests.get(f"https://github.com/{username}.gpg")
@@ -101,22 +153,14 @@ def findPublicKeysFromUsername(username, batch=False):
     ):
         Output.append(f"[+] GPG_keys : https://github.com/{username}.gpg")
         result["GPG_keys"] = f"https://github.com/{username}.gpg"
-        # extract email from gpg key
-        regex_pgp = re.compile(
-            r"-----BEGIN [^-]+-----([A-Za-z0-9+\/=\s]+)-----END [^-]+-----",
-            re.MULTILINE,
-        )
-        matches = regex_pgp.findall(gpg_response.text)
-        if matches:
-            # Base64 decode the signature block
-            b64 = base64.b64decode(matches[0])
-            # Convert the base64 to hex
-            hx = binascii.hexlify(b64)
-            # Get the offsets for the Key ID
-            keyid = hx.decode()[48:64]
+        b64 = decode_public_key(gpg_response.text)
+        keyid = primary_key_id(b64)
+        if keyid is None:
+            result["GPG_warning"] = "Invalid or unsupported OpenPGP public key"
+            Output.append(f"[-] {result['GPG_warning']}")
+        else:
             Output.append(f"[+] GPG_key_id : {keyid}")
             result["GPG_key_id"] = keyid
-            # find email adress
             emails = re.findall(
                 r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+", b64.decode("Latin-1")
             )

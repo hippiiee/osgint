@@ -189,6 +189,8 @@ def findInfoFromUsername(username, batch=False):
                     emailOutput.append(value)
                 result[key] = value
                 Output.append(f"[+] {key} : {value}")
+        if "public_gists" in result:
+            result["public_gists_count"] = result["public_gists"]
         result["public_gists"] = f"https://gist.github.com/{username}"
         Output.append(f"[+] public_gists : https://gist.github.com/{username}")
         return True

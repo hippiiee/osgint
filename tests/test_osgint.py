@@ -29,6 +29,7 @@ class OsgintTests(unittest.TestCase):
         result = osgint.fileJsonOutput["octocat"]
 
         self.assertEqual(result["public_repos"], 8)
+        self.assertEqual(result["public_gists_count"], 4)
         self.assertEqual(result["public_gists"], "https://gist.github.com/octocat")
 
     @patch("osgint.requests.get")

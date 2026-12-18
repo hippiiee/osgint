@@ -12,7 +12,6 @@ import re
 import sys
 
 import requests
-from requests.auth import HTTPBasicAuth
 
 version_number = "1.1.0"
 
@@ -56,32 +55,36 @@ TARGET_KEYS = {
 }
 
 
+def iterGithubResults(url, **params):
+    while url:
+        response = requests.get(url, params=params, timeout=15)
+        if response.status_code != 200:
+            return
+        yield from response.json()
+        url = response.links.get("next", {}).get("url")
+        params = None
+
+
 def findReposFromUsername(username):
-    response = requests.get(
-        f"https://api.github.com/users/{username}/repos?per_page=100&sort=pushed"
+    repos = iterGithubResults(
+        f"https://api.github.com/users/{username}/repos",
+        per_page=100,
+        sort="pushed",
     )
-    if response.status_code != 200:
-        return []
-    return [repo["name"] for repo in response.json() if not repo.get("fork")]
+    return [repo["name"] for repo in repos if not repo.get("fork")]
 
 
 def findEmailFromContributor(username, repo, contributor):
-    response = requests.get(
-        f"https://github.com/{username}/{repo}/commits?author={contributor}",
-        auth=HTTPBasicAuth(username, ""),
-    ).text
-    commit_pattern = rf'href="/{re.escape(username)}/{re.escape(repo)}/commit/(.*?)"'
-    latest_commit = re.search(commit_pattern, response)
-    if not latest_commit:
-        return
-
-    commit_details = requests.get(
-        f"https://github.com/{username}/{repo}/commit/{latest_commit.group(1)}.patch",
-        auth=HTTPBasicAuth(username, ""),
-    ).text
-    email = re.search(r"<(.*)>", commit_details)
-    if email:
-        emailOutput.append(email.group(1))
+    commits = iterGithubResults(
+        f"https://api.github.com/repos/{username}/{repo}/commits",
+        author=contributor,
+        per_page=100,
+    )
+    for commit in commits:
+        author = commit["commit"].get("author") or {}
+        email = author.get("email")
+        if email:
+            emailOutput.append(email)
 
 
 def findEmailFromUsername(username):

@@ -44,15 +44,59 @@ class OsgintTests(unittest.TestCase):
 
     @patch("osgint.requests.get")
     def test_repository_lookup_uses_api_data(self, get):
-        get.return_value = Mock(
-            status_code=200,
-            json=lambda: [
-                {"name": "original", "fork": False},
-                {"name": "forked", "fork": True},
-            ],
-        )
+        next_page = "https://api.github.com/users/octocat/repos?per_page=100&page=2"
+        get.side_effect = [
+            Mock(
+                status_code=200,
+                links={"next": {"url": next_page}},
+                json=lambda: [{"name": "forked", "fork": True}],
+            ),
+            Mock(
+                status_code=200,
+                links={},
+                json=lambda: [{"name": "original", "fork": False}],
+            ),
+        ]
 
         self.assertEqual(osgint.findReposFromUsername("octocat"), ["original"])
+        get.assert_called_with(next_page, params=None, timeout=15)
+
+    @patch("osgint.findPublicKeysFromUsername")
+    @patch("osgint.requests.get")
+    def test_full_scan_includes_older_commit_author_emails(self, get, find_keys):
+        commits_url = "https://api.github.com/repos/octocat/original/commits"
+        next_page = commits_url + "?author=octocat&per_page=100&page=2"
+        noreply_email = "octocat@users.noreply.github.com"
+        older_email = "octocat@example.com"
+        get.side_effect = [
+            Mock(
+                status_code=200,
+                links={},
+                json=lambda: [{"name": "original", "fork": False}],
+            ),
+            Mock(
+                status_code=200,
+                links={"next": {"url": next_page}},
+                json=lambda: [{"commit": {"author": {"email": noreply_email}}}],
+            ),
+            Mock(
+                status_code=200,
+                links={},
+                json=lambda: [
+                    {"commit": {"author": {"email": older_email}}},
+                    {"commit": {"author": {"email": noreply_email}}},
+                ],
+            ),
+        ]
+
+        with patch("builtins.print"):
+            osgint.fullScan("octocat", json_mode=True)
+
+        self.assertEqual(osgint.jsonOutput["email"], [older_email, noreply_email])
+        get.assert_any_call(
+            commits_url, params={"author": "octocat", "per_page": 100}, timeout=15
+        )
+        get.assert_called_with(next_page, params=None, timeout=15)
 
     @patch("osgint.requests.get")
     def test_rate_limit_is_not_a_negative_result(self, get):

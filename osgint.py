@@ -206,7 +206,12 @@ def findInfoFromUsername(username, batch=False):
 
 def findUsernameFromEmail(email):
     response = requests.get("https://api.github.com/search/users", params={"q": email})
-    users = response.json().get("items", []) if response.status_code == 200 else []
+    if response.status_code != 200:
+        error = f"GitHub API request failed with status {response.status_code}"
+        jsonOutput["error"] = error
+        Output.append(f"[-] {error}")
+        return
+    users = response.json().get("items", [])
     if users:
         username = users[0]["login"]
         Output.append(f"[+] username : {username}")

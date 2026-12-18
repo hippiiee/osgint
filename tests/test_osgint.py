@@ -55,6 +55,20 @@ class OsgintTests(unittest.TestCase):
         self.assertEqual(osgint.findReposFromUsername("octocat"), ["original"])
 
     @patch("osgint.requests.get")
+    def test_rate_limit_is_not_a_negative_result(self, get):
+        get.return_value = Mock(status_code=429)
+        osgint.findUsernameFromEmail("person@example.com")
+        self.assertNotIn("username", osgint.jsonOutput)
+        self.assertIn("429", osgint.jsonOutput["error"])
+        self.assertIn("429", osgint.Output[0])
+
+    @patch("osgint.requests.get")
+    def test_empty_search_returns_not_found(self, get):
+        get.return_value = Mock(status_code=200, json=lambda: {"items": []})
+        osgint.findUsernameFromEmail("person@example.com")
+        self.assertEqual(osgint.jsonOutput, {"username": "Not found"})
+
+    @patch("osgint.requests.get")
     def test_email_lookup_uses_encoded_query_parameters(self, get):
         get.return_value = Mock(
             status_code=200,
